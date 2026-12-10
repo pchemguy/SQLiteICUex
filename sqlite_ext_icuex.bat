@@ -68,7 +68,7 @@ endlocal & exit /b 0
 
 set "SECTION=EXTRA_SRC_THIRD"
 
-set OPT_XTRA=%OPT_XTRA% -DSQLITE_ENABLE_ICUEX
+set "OPT_XTRA=%OPT_XTRA% -DSQLITE_ENABLE_ICUEX"
 
 set SOURCES=^
     "%CACHEDIR%\SQLiteICUex\src\icuex.c"
