@@ -30,10 +30,11 @@
 ::     SQLITE_EXTRA
 ::     USE_EXTRAS
 ::
-::   Run from an initialized MSVC x86 or x64 developer command prompt.
+::   An x86 build requires an initialized x86 MSVC developer command prompt.
+::   The environment helper can discover and activate x64 Build Tools.
 ::
 :: DOCUMENTATION
-::   See sqlite_msbuild.md for the complete build-system documentation.
+::   See README.md for the complete build-system documentation.
 :: =============================================================================
 
 :: ============================================================================ DISPATCHTER BEGIN
@@ -259,18 +260,18 @@ set "TCLSH_CMD=%BUILDDIR%\jimsh0.exe"
 echo:
 echo %WARN% Project directories
 echo %INFO% --------------------------------------------------------------------
-echo %INFO% ROOT:            %PROJDIR%
-echo %INFO% OUTPUT:          %OUT%
-echo %INFO% TOOLS:           %TOOLDIR%
-echo %INFO% Downloads:       %CACHEDIR%
-echo %INFO% SQLite source:   %SQLITEDIR%
-echo %INFO% Extras:          %THIRDDIR%
-echo %INFO% Build:           %BUILDDIR%
-echo %INFO% SQLite tsrc:     %TSRC%
-echo %INFO% Includes:        %INCDIR%
-echo %INFO% Import library:  %LIBDIR_IMPORT%
-echo %INFO% Static library:  %LIBDIR_STATIC%
-echo %INFO% Build artifacts: %BINDIR%
+echo %INFO% ROOT:            "%PROJDIR%"
+echo %INFO% OUTPUT:          "%OUT%"
+echo %INFO% TOOLS:           "%TOOLDIR%"
+echo %INFO% Downloads:       "%CACHEDIR%"
+echo %INFO% SQLite source:   "%SQLITEDIR%"
+echo %INFO% Extras:          "%THIRDDIR%"
+echo %INFO% Build:           "%BUILDDIR%"
+echo %INFO% SQLite tsrc:     "%TSRC%"
+echo %INFO% Includes:        "%INCDIR%"
+echo %INFO% Import library:  "%LIBDIR_IMPORT%"
+echo %INFO% Static library:  "%LIBDIR_STATIC%"
+echo %INFO% Build artifacts: "%BINDIR%"
 echo %INFO% --------------------------------------------------------------------
 
 echo:
@@ -313,6 +314,7 @@ set OPT_XTRA=%OPT_XTRA% ^
     -DSQLITE_OMIT_DEPRECATED ^
     -DSQLITE_DEFAULT_FOREIGN_KEYS=1 ^
     -DSQLITE_DEFAULT_SYNCHRONOUS=1 ^
+    -DSQLITE_TRUSTED_SCHEMA=1 ^
     -DSQLITE_USE_URI=1 ^
     -DSQLITE_SOUNDEX
 
@@ -661,7 +663,7 @@ exit /b %EXIT_STATUS%
 
 set "SECTION=EXTRA_SRC_STOCK"
 
-set OPT_XTRA=%OPT_XTRA%^
+set OPT_XTRA=%OPT_XTRA%      ^
     -DSQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit ^
     -DSQLITE_ENABLE_COMPRESS ^
     -DSQLITE_ENABLE_CSV      ^
@@ -716,7 +718,7 @@ echo:
 echo %INFO% ========== Set EXTRA_SRC for extended SQLite build ===========
 echo:
 
-set EXTRA_SRC=%EXTRA_SRC% ^
+set EXTRA_SRC=%EXTRA_SRC%      ^
     ""%TSRC%\compress.c""      ^
     ""%TSRC%\csv.c""           ^
     ""%TSRC%\decimal.c""       ^
@@ -749,12 +751,12 @@ exit /b 0
 
 set "SECTION=EXTRA_SRC_THIRD"
 
-for %%P in (%~dp0sqlite_ext_*) do (
-    echo %INFO% ========== Processing %%~P ==========
+for %%P in ("%~dp0sqlite_ext_*") do (
+    echo %INFO% ========== Processing "%%~P" ==========
     call "%%~P" || exit /b !ERRORLEVEL!
 )
 
-if not "%SQLITE_EXTRA%"=="1" (
+if not "%SQLITE_EXTRA%"=="1" if defined EXTRA_SRC (
     set OPT_XTRA=%OPT_XTRA% -DSQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit
     set EXTRA_SRC=%EXTRA_SRC% ""%TSRC%\misc_ext_init.c""
 )
@@ -784,20 +786,7 @@ if not "%ERRORLEVEL%"=="0" (
 
 :: ----- Replace sqlite3.def -----
 
-echo EXPORTS >"%BUILDDIR%\sqlite3.def"
-
-set "PATTERN=^[ ]*[0-9][0-9]*[ ]*[A-Za-z0-9][A-Za-z0-9]*_"
-for /f "usebackq tokens=2 delims=@ " %%A in (
-    `dumpbin /linkermember:2 libsqlite3.lib ^| findstr /R /C:"%PATTERN%"`
-) do (
-    echo %%A
-) >>"%BUILDDIR%\exports.txt"
-if not "%ERRORLEVEL%"=="0" (
-    echo %ERROR% Error updating sqlite3.def
-    exit /b %ERRORLEVEL%
-)
-type "%BUILDDIR%\exports.txt" | sort >>"%BUILDDIR%\sqlite3.def"
-del /Q "%BUILDDIR%\exports.txt"
+call :SQLITE_EXPORTS || exit /b !ERRORLEVEL!
 
 nmake /nologo "EXTRA_SRC=%EXTRA_SRC%" "TOP=%SQLITEDIR%" /f "%SQLITE_MAKEFILE%" %*
 if not "%ERRORLEVEL%"=="0" (
@@ -820,6 +809,31 @@ echo:
 exit /b 0
 :: ============================================================================
 :: ============================================================================ SQLITE_BUILD END
+
+
+:: ============================================================================ SQLITE_EXPORTS BEGIN
+:: ============================================================================
+:SQLITE_EXPORTS
+
+:: Capture dumpbin separately so its failure cannot be masked by a pipe.
+:: Both temporary files are truncated, including after an interrupted run.
+
+set "SECTION=SQLITE_EXPORTS"
+
+dumpbin /linkermember:2 "%BUILDDIR%\libsqlite3.lib" >"%BUILDDIR%\exports.txt" || exit /b !ERRORLEVEL!
+"%TCLSH_CMD%" "%TOOLDIR%\generate_exports.tcl" ^
+              <"%BUILDDIR%\exports.txt" ^
+              >"%BUILDDIR%\sqlite3.def.tmp" || exit /b !ERRORLEVEL!
+move /Y "%BUILDDIR%\sqlite3.def.tmp" "%BUILDDIR%\sqlite3.def" >nul || exit /b !ERRORLEVEL!
+del /Q "%BUILDDIR%\exports.txt"
+
+echo:
+echo %INFO% ~~~~~ %SECTION% ~~~~~
+echo --------------------------------------------------------------------------------
+echo:
+exit /b 0
+:: ============================================================================
+:: ============================================================================ SQLITE_EXPORTS END
 
 
 :: ============================================================================ COLLECT_BINARIES BEGIN
