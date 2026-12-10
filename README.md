@@ -183,6 +183,8 @@ call sqlite_msbuild_bare_icu_ext_extra.bat
 
 The [preset](sqlite_msbuild_bare_icu_ext_extra.bat) enables Conda ICU, ZLIB, selected SQLite `ext/misc` modules, and this repository's ICUex hook. It registers ICUex through `sqlite3ExtraAutoExtInit`; do not add the single-extension compiler flag from the manual recipe below.
 
+The [initializer patcher](tool/patch_sqlite_misc_autoext.tcl) writes `misc_ext_init.c` ahead of project sources in the amalgamation. Its `SQLITE_AUTOEXT_LIST` macro contributes `"icuex",` for this hook. In a combined build, [InfoSchema](https://github.com/pchemguy/SQLiteInfoSchema#autoexts-optional) adds SQLite's own `icu` entry separately when `SQLITE_ENABLE_ICU` is defined. The two names identify different initializers.
+
 SQLite is downloaded as a source snapshot, not a pinned release. Downloads and staged dependencies are reused: use separate build bases for different architectures, source revisions, or ICU installations. See the [upstream MSVC guide](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/MSVC/README.md) for cache recovery and build options. Its other project hooks and harness tests are not shipped here.
 
 **3. Check the packaged shell.** From the repository root, start `out\bin\sqlite3.exe -init NUL :memory:` and run this query without `.load` or setup SQL:
