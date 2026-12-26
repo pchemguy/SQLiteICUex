@@ -103,7 +103,10 @@ exit /b %_EXIT_STATUS%
 :: ============================================================================
 :MSVS_LOCATIONS
 
-set "_EXIT_STATUS=0"
+setlocal
+
+set "DIRCMD="
+set "EXIT_STATUS=0"
 
 for %%P in (
     "%ProgramFiles%\Microsoft Visual Studio" 
@@ -114,17 +117,16 @@ for %%P in (
     for /f "usebackq delims=" %%Y in (`dir /b /ad /O:-N "%%~P" 2^>nul`) do (
         for /d %%E in ("%%~P\%%Y\*") do (
             if exist "%%~fE\%VCVARS64%" (
-               set "_VCVARS=%%~fE\%VCVARS64%"
-               exit /b 0
+               endlocal & set "_VCVARS=%%~fE\%VCVARS64%" & exit /b 0
             )
         )
     )
 )
 
-set "_EXIT_STATUS=1"
+set "EXIT_STATUS=1"
 
-if not defined _EXIT_STATUS (set "_EXIT_STATUS=0")
-exit /b %_EXIT_STATUS%
+if not defined EXIT_STATUS (set "EXIT_STATUS=0")
+endlocal & exit /b %EXIT_STATUS%
 :: ============================================================================
 :: ============================================================================ MSVS_LOCATIONS END
 
@@ -245,16 +247,23 @@ call :WHERE_CLI "dumpbin.exe"  "DUMPBIN_EXE"   || (set "EXIT_STATUS=!ERRORLEVEL!
 call :WHERE_CLI "curl.exe"     "CURL_EXE"      || (set "EXIT_STATUS=!ERRORLEVEL!")
 call :WHERE_CLI "tclsh.exe"    "TCLSH_EXE"   "True"
 
-if defined CL_EXE call :VERIFY_MS_LINKER "%CL_EXE%" "%LINK_EXE%" || set "EXIT_STATUS=1"
-
-if not exist "%windir%\System32\tar.exe" (
-    echo %ERROR% Windows tar is not found at "%windir%\System32\tar.exe".
+if not defined CL_EXE goto :MS_LINKER_DONE
+if not defined LINK_EXE goto :MS_LINKER_DONE
+call :VERIFY_MS_LINKER "%CL_EXE%" "%LINK_EXE%" && goto :MS_LINKER_DONE
+call :REPAIR_MS_LINKER "%LINK_EXE%"   || (set "EXIT_STATUS=1" && goto :MS_LINKER_DONE)
+call :WHERE_CLI "link.exe" "LINK_EXE" || (set "EXIT_STATUS=1" && goto :MS_LINKER_DONE)
+set "LINK_EXE=%CLIPATH%"
+call :VERIFY_MS_LINKER "%CL_EXE%" "%LINK_EXE%"
+if "!ERRORLEVEL!"=="0" (
+    echo %INFO% MSBuild: Verified Microsoft linker after rename.
+) else (
+    echo %ERROR% Failed to resolve conflict by renaming the offending link.exe.
     set "EXIT_STATUS=1"
 )
 
-if "%USE_ICU%"=="1" (
-    call :CHECK_ICU_MACHINE || set "EXIT_STATUS=1"
-)
+:MS_LINKER_DONE
+
+if "%USE_ICU%"=="1" (call :CHECK_ICU_MACHINE || set "EXIT_STATUS=1")
 
 echo:
 
@@ -340,61 +349,41 @@ set "_LINK_DIR=%~dp2"
 
 echo:
 
-link.exe /? 2>&1 | findstr.exe /i /c:"Microsoft (R) Incremental Linker" /c:"/INCREMENTAL" >nul
-set "EXIT_STATUS=%ERRORLEVEL%"
+:: Fail check if link.exe and cl.exe do not belong in the same directory.
 
 if /i not "%_LINK_DIR%"=="%_CL_DIR%" (
-    echo %WARN% MSBuild: link.exe directory does not match active cl.exe directory.
+    echo %ERROR% MSBuild: link.exe directory does not match active cl.exe directory.
     echo %INFO% MSBuild: Resolved link.exe: "%_LINK_EXE%"
     echo %INFO% MSBuild: Active cl.exe:     "%_CL_EXE%"
+    set "EXIT_STATUS=1"
+    goto :VERIFY_MS_LINKER_EXIT
 )
+
+:: Before Conda activation, the local MSYS linker is not yet on PATH.
+
+set "MSYS_LINK="
+for /d %%D in ("%~dp0*") do (
+    if exist "%%~fD.bat" if exist "%%~fD\Library\usr\bin\link.exe" (
+        set "MSYS_LINK=%%~fD\Library\usr\bin\link.exe"
+    )
+)
+
+if defined MSYS_LINK (
+    echo %WARN% MSBuild: Local Conda link.exe may shadow MSVC after activation: "%MSYS_LINK%".
+    if defined __CONDA_PREFIX (
+        rem Export the independently detected path to the caller for repair.
+        endlocal & set "LINK_EXE=%MSYS_LINK%" & exit /b 1
+    )
+    echo %WARN% MSBuild: __CONDA_PREFIX is not defined. Leaving the local linker unchanged.
+)
+
+link.exe /? 2>&1 | findstr.exe /i /c:"Microsoft (R) Incremental Linker" /c:"/INCREMENTAL" >nul
+set "EXIT_STATUS=%ERRORLEVEL%"
 
 if "%EXIT_STATUS%"=="0" (
     echo %INFO% Verified Microsoft linker.
-    goto :VERIFY_MS_LINKER_EXIT
-)
-
-:: --- Issue a warning and attempt resolving collision ---
-
-echo %ERROR% MSBuild: Linker collision detected: link.exe is not the Microsoft Incremental Linker.
-echo %INFO% MSBuild: Executing link.exe resolved to "%_LINK_EXE%" -- likely MSYS/Git/GNU link.exe.
-echo %INFO% MSBuild: Expected MSVC toolset directory: "%_CL_DIR%".
-echo:
-
-rem If the offending link.exe does not belong to a local conda environment
-rem with the creator script having a matching name {Anaconda - Anaconda.bat}
-rem sitting next to the environemnt directory, fail without renaming.
-rem
-if not exist "%_LINK_EXE:\Library\usr\bin\link.exe=%.bat" (
-    echo %WARN% "%%_LINK_EXE:\Library\usr\bin\link.exe=%%.bat" is not a valid batch file.
-    echo %INFO% Automatic reoslution of link.exe collision is not supported.
-    echo %INFO% Consider manual rename if appropriate.
-    goto :VERIFY_MS_LINKER_EXIT
-)
-
-echo %WARN% Renaming the offending linker.
-ren "%_LINK_EXE%" "link_.exe" || (
-    echo %ERROR% Failed to rename offending linker.
-    goto :VERIFY_MS_LINKER_EXIT
-)
-
-call :WHERE_CLI "cl.exe" "CL_EXE"
-set "CL_EXE=%CLIPATH%"
-call :WHERE_CLI "link.exe" "LINK_EXE"
-set "LINK_EXE=%CLIPATH%"
-
-link.exe /? 2>&1 | findstr.exe /i /c:"Microsoft (R) Incremental Linker" /c:"/INCREMENTAL" >nul
-set "EXIT_STATUS=%ERRORLEVEL%"
-
-if not "%CL_EXE:cl.exe=%"=="%LINK_EXE:link.exe=%" (
-    echo %ERROR% MSBuild: Linker and compiler are not in the same directory.
-    set "EXIT_STATUS=1"
-)
-
-if "%EXIT_STATUS%"=="0" (
-    echo %WARN% Renamed the offending link.exe to link_.exe and Verified Microsoft linker.
 ) else (
-    echo %ERROR% Failed to resolve conflict by renaming the offending link.exe.
+    echo %ERROR% Microsoft linker collision detected.
 )
 
 :VERIFY_MS_LINKER_EXIT
@@ -405,13 +394,77 @@ endlocal & exit /b %EXIT_STATUS%
 :: ============================================================================ VERIFY_MS_LINKER END
 
 
+:: ============================================================================ REPAIR_MS_LINKER BEGIN
+:: ============================================================================
+:REPAIR_MS_LINKER
+:: ---------------------------------------------------------------------
+:: %1 - link.exe path.
+:: ---------------------------------------------------------------------
+
+setlocal
+set "MSYS_LINK_EXE=%~f1"
+
+:: conda_far has already selected the local environment. Compare the complete
+:: path with the detected candidate before touching either executable.
+
+set "EXPECTED_LINK="
+if defined __CONDA_PREFIX (
+    for %%F in ("%__CONDA_PREFIX%\Library\usr\bin\link.exe") do (
+        set "EXPECTED_LINK=%%~fF"
+    )
+) else (
+    for /d %%D in ("%~dp0*") do (
+        if exist "%%~fD.bat" if exist "%%~fD\Library\usr\bin\link.exe" (
+            set "EXPECTED_LINK=%%~fD\Library\usr\bin\link.exe"
+        )
+    )
+)
+
+if /i not "%MSYS_LINK_EXE%"=="%EXPECTED_LINK%" (
+    echo %ERROR% MSBuild: __CONDA_PREFIX linker mismatch. No files renamed.
+    echo %INFO% Expected "%EXPECTED_LINK%".
+    echo %INFO% Detected "%MSYS_LINK_EXE%".
+    exit /b 1
+)
+
+echo %WARN% Renaming offending link.exe "%MSYS_LINK_EXE%" to link_.exe.
+if exist "%~dp1link_.exe" (
+    del /q "%~dp1link_.exe"
+    if exist "%~dp1link_.exe" (
+        echo %ERROR% Failed to delete existing link_.exe.
+        exit /b 1
+    )
+)
+ren "%MSYS_LINK_EXE%" "link_.exe" || (
+    echo %ERROR% Failed to rename offending link.exe.
+    exit /b 1
+)
+endlocal & exit /b 0
+:: ============================================================================
+:: ============================================================================ REPAIR_MS_LINKER END
+
+
 :: ============================================================================ CHECK_ICU_MACHINE BEGIN
 :: ============================================================================
 :CHECK_ICU_MACHINE
 
+setlocal
+set "DIRCMD="
+
+set "VALID_ENV="
+if exist "%~dp0sqlite_msbuild.bat" if not exist "%~dp0conda_far.bat" (
+    set "VALID_ENV=1"
+    echo %INFO% Processing USE_ICU=1.
+)
+if not "%VALID_ENV%"=="1" (
+    echo %ERROR% USE_ICU=1, but either sqlite_msbuild.bat is not found or conda_far.bat is found.
+    echo %WARN% Execute caller from a proper clean environment.
+    endlocal & exit /b 1
+)
+
 if not defined CONDA_PREFIX (
     echo %ERROR% USE_ICU=1 requires CONDA_PREFIX pointing to an active Conda environment.
-    exit /b 1
+    endlocal & exit /b 1
 )
 set "ICU_BIN=%CONDA_PREFIX%\Library\bin"
 set "FOUND_ICU="
@@ -423,15 +476,17 @@ for /f "usebackq delims=" %%F in (`dir /b /a:-d "%ICU_BIN%\icuuc*.dll" 2^>nul ^|
     )
     if /i not "!MACHINE!"=="%EXPECTED_MACHINE%" (
         echo %ERROR% "%ICU_BIN%\%%F": expected %VSCMD_ARG_TGT_ARCH% [%EXPECTED_MACHINE%], observed !MACHINE!.
-        exit /b 1
+        endlocal & exit /b 1
     )
     echo %OKOK% "%ICU_BIN%\%%F": PE machine !MACHINE! matches target %VSCMD_ARG_TGT_ARCH%.
 )
+
 if not defined FOUND_ICU (
     echo %ERROR% No versioned ICU common DLL found in "%ICU_BIN%".
-    exit /b 1
+    endlocal & exit /b 1
 )
-exit /b 0
+
+endlocal & exit /b 0
 :: ============================================================================
 :: ============================================================================ CHECK_ICU_MACHINE END
 
